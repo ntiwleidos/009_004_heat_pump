@@ -1,0 +1,36 @@
+[project]
+name = "task5"
+version = "0.1.0"
+description = "Code for the Task 5 work"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "idaes-pse>=2.9.0",
+]
+
+[tool.setuptools]
+packages = ["units"]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.3.0",
+    "pyright>=1.1.400",
+    "pytest>=8.3.5",
+    "pytest-cov>=6.1.1",
+    "pytest-dependency>=0.6.0",
+    "ruff>=0.11.8",
+]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.pyright]
+exclude = [
+    "**/__pycache__",
+    ".venv"
+]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+useLibraryCodeForTypes = true
