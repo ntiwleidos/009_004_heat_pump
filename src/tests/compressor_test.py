@@ -1,36 +1,151 @@
 """
-Tests for R32 refrigerant compressor using IDAES Helmholtz EOS.
-
-This test simulates a compressor in a refrigeration cycle with R32 refrigerant.
+Heat Pump Unit Model
+A custom unit model that contains a compressor for heat pump applications.
 """
-import pytest
-
-from pyomo.environ import ConcreteModel, value, Constraint, units as pyunits
-
-from idaes.core import FlowsheetBlock
-from idaes.models.unit_models import Compressor
-from idaes.core.util.model_statistics import degrees_of_freedom
-from idaes.core.solvers import get_solver
-from idaes.models.properties.general_helmholtz import (
-    HelmholtzParameterBlock,
-    PhaseType,
-    StateVars,
+from pyomo.environ import (
+    Var,
+    check_optimal_termination,
+    units as pyunits,
 )
-from idaes.models.properties.general_helmholtz import helmholtz_available
+from idaes.core import (
+    declare_process_block_class,
+    UnitModelBlockData,
+    useDefault,
+)
+from idaes.core.util.config import is_physical_parameter_block
+from idaes.core.util.exceptions import ConfigurationError, InitializationError
+from pyomo.common.config import ConfigBlock, ConfigValue
+from idaes.models.unit_models.pressure_changer import (
+    Compressor,
+    ThermodynamicAssumption,
+)
+from idaes.core.solvers import get_solver
+from idaes.core.util.model_statistics import degrees_of_freedom
+import idaes.logger as idaeslog
+from idaes.core.util.misc import add_object_reference
 
 
-# Set up solver
-solver = get_solver()
-
-@pytest.mark.integration
-def test_r32_compressor_isentropic():
+@declare_process_block_class("HeatPump")
+class HeatPumpData(UnitModelBlockData):
     """
-    Test R32 compressor with isentropic efficiency.
+    Heat Pump unit model that contains a compressor.
 
-    This simulates a typical refrigeration compressor operating with R32 refrigerant.
-    Inlet conditions: saturated vapor at low pressure (~5 bar, ~0°C)
-    Outlet conditions: superheated vapor at high pressure (~20 bar)
+    This model represents a heat pump with:
+    - Inlet port (flow_mol, enth_mol, pressure)
+    - Outlet port (flow_mol, enth_mol, pressure)
+    - Internal compressor with isentropic efficiency
     """
+
+    CONFIG = UnitModelBlockData.CONFIG()
+    CONFIG.declare(
+        "property_package",
+        ConfigValue(
+            default=useDefault,
+            domain=is_physical_parameter_block,
+            description="Property package to use for control volume",
+            doc="""Property parameter object used to define property calculations,
+**default** - useDefault.
+**Valid values:** {
+**useDefault** - use default package from parent model or flowsheet,
+**PhysicalParameterObject** - a PhysicalParameterBlock object.}""",
+        ),
+    )
+    CONFIG.declare(
+        "property_package_args",
+        ConfigBlock(
+            implicit=True,
+            description="Arguments to use for constructing property packages",
+            doc="""A ConfigBlock with arguments to be passed to a property block(s)
+and used when constructing these,
+**default** - None.
+**Valid values:** {
+see property package for documentation.}""",
+            )
+        )
+
+    def build(self):
+        """
+        Build the heat pump model by adding an internal compressor.
+        """
+        super().build()
+
+        # Add the compressor unit model
+        self.compressor = Compressor(
+            dynamic=False,
+            property_package=self.config.property_package,
+            property_package_args=self.config.property_package_args,
+            compressor=True,
+            thermodynamic_assumption=ThermodynamicAssumption.isentropic,
+        )
+
+        add_object_reference(self, "inlet", self.compressor.inlet)
+        add_object_reference(self, "outlet", self.compressor.outlet)
+
+
+    def initialize(
+        self,
+        state_args=None,
+        outlvl=idaeslog.NOTSET,
+        solver=None,
+        optarg=None,
+    ):
+        """
+        Initialize the heat pump model.
+
+        Args:
+            state_args: Initial state arguments for property packages
+            outlvl: Logging level
+            solver: Solver to use for initialization
+            optarg: Solver options
+        """
+        init_log = idaeslog.getInitLogger(self.name, outlvl, tag="unit")
+        solve_log = idaeslog.getSolveLogger(self.name, outlvl, tag="unit")
+
+        # Initialize the compressor
+        init_log.info("Initializing compressor")
+        self.compressor.initialize(
+            state_args=state_args,
+            outlvl=outlvl,
+            solver=solver,
+            optarg=optarg,
+        )
+
+        init_log.info("Initialization Step 1 (Compressor) Complete")
+
+        # Check degrees of freedom
+        if degrees_of_freedom(self) != 0:
+            raise InitializationError(
+                f"{self.name} degrees of freedom were not 0 at the end "
+                f"of initialization. DoF = {degrees_of_freedom(self)}"
+            )
+
+        # Solve the complete model
+        opt = get_solver(solver, optarg)
+
+        with idaeslog.solver_log(solve_log, idaeslog.DEBUG) as slc:
+            res = opt.solve(self, tee=slc.tee)
+
+        init_log.info(f"Initialization Complete: {idaeslog.condition(res)}")
+
+        if not check_optimal_termination(res):
+            raise InitializationError(f"Unit model {self.name} failed to initialize")
+
+        return res
+
+
+# Example usage test
+def test_heatpump_model():
+    """
+    Test the HeatPump unit model with R32 refrigerant.
+    """
+    from pyomo.environ import ConcreteModel
+    from idaes.core import FlowsheetBlock
+    from idaes.models.properties.helmholtz.helmholtz import (
+        HelmholtzParameterBlock,
+        PhaseType,
+        StateVars,
+    )
+
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
 
@@ -41,59 +156,47 @@ def test_r32_compressor_isentropic():
         state_vars=StateVars.PH,
     )
 
-    # Create compressor unit model
-    m.fs.compressor = Compressor(
+    # Create heat pump unit model
+    m.fs.heatpump = HeatPump(
         property_package=m.fs.properties,
-        compressor=True,  # True for compressor, False for turbine
     )
 
-    # Set inlet conditions - saturated vapor at ~5 bar (typical evaporator pressure)
-    # For R32, this corresponds to roughly 0°C saturation temperature
-    m.fs.compressor.inlet.flow_mol.fix(1.0)  # mol/s
-    m.fs.compressor.inlet.pressure.fix(500000)  # 5 bar in Pa
-    m.fs.compressor.inlet.enth_mol.fix(12000)
+    # Set inlet conditions - saturated vapor at ~5 bar
+    m.fs.heatpump.inlet.flow_mol.fix(1.0)  # mol/s
+    m.fs.heatpump.inlet.pressure.fix(500000)  # 5 bar in Pa
+    m.fs.heatpump.inlet.enth_mol.fix(12000)  # J/mol
 
     # Set outlet pressure - typical condenser pressure (~20 bar)
-    m.fs.compressor.outlet.pressure.fix(2000000)  # 20 bar in Pa
+    m.fs.heatpump.outlet.pressure.fix(2000000)  # 20 bar in Pa
 
-    # Set isentropic efficiency (typical value for refrigeration compressor)
-    m.fs.compressor.efficiency_isentropic.fix(0.80)
+    # Set isentropic efficiency
+    m.fs.heatpump.compressor.efficiency_isentropic.fix(0.80)
 
     # Initialize and solve
-    m.fs.compressor.initialize(outlvl=5)
+    print(f"Degrees of freedom before initialization: {degrees_of_freedom(m)}")
+    m.fs.heatpump.initialize(outlvl=idaeslog.INFO_HIGH)
 
-    assert degrees_of_freedom(m) == 0
+    assert degrees_of_freedom(m) == 0, "Model should be square (0 DOF)"
 
+    solver = get_solver()
     results = solver.solve(m, tee=True)
 
+    # Check convergence
+    from pyomo.opt import TerminationCondition
+    assert results.solver.termination_condition == TerminationCondition.optimal
 
-    # Check that solver converged
-    assert results.solver.termination_condition == "optimal"
-
-    # Access properties
-    prop_in = m.fs.compressor.control_volume.properties_in[0]
-    prop_out = m.fs.compressor.control_volume.properties_out[0]
-
-    # Verify results
+    # Display results
     print("\n" + "="*60)
-    print("R32 COMPRESSOR SIMULATION RESULTS")
+    print("HEAT PUMP RESULTS")
     print("="*60)
-    print(f"\nInlet Conditions:")
-    print(f"  Temperature: {value(prop_in.temperature):.2f} K ({value(prop_in.temperature)-273.15:.2f} °C)")
-    print(f"  Pressure: {value(prop_in.pressure)/1e5:.2f} bar")
-    print(f"  Enthalpy: {value(prop_in.enth_mol):.2f} J/mol")
-    print(f"  Vapor Fraction: {value(prop_in.phase_frac['Vap']):.4f}")
+    print(f"Inlet Temperature: {m.fs.heatpump.compressor.control_volume.properties_in[0].temperature() - 273.15:.2f} °C")
+    print(f"Inlet Pressure: {m.fs.heatpump.inlet.pressure[0]() / 1e5:.2f} bar")
+    print(f"Inlet Enthalpy: {m.fs.heatpump.inlet.enth_mol[0]():.2f} J/mol")
+    print(f"\nOutlet Temperature: {m.fs.heatpump.compressor.control_volume.properties_out[0].temperature() - 273.15:.2f} °C")
+    print(f"Outlet Pressure: {m.fs.heatpump.outlet.pressure[0]() / 1e5:.2f} bar")
+    print(f"Outlet Enthalpy: {m.fs.heatpump.outlet.enth_mol[0]():.2f} J/mol")
+    print(f"\nWork Required: {m.fs.heatpump.compressor.work_mechanical[0]() / 1000:.2f} kW")
+    print(f"Isentropic Efficiency: {m.fs.heatpump.compressor.efficiency_isentropic[0]() * 100:.1f}%")
+    print("="*60)
 
-    print(f"\nOutlet Conditions:")
-    print(f"  Temperature: {value(prop_out.temperature):.2f} K ({value(prop_out.temperature)-273.15:.2f} °C)")
-    print(f"  Pressure: {value(prop_out.pressure)/1e5:.2f} bar")
-    print(f"  Enthalpy: {value(prop_out.enth_mol):.2f} J/mol")
-    print(f"  Vapor Fraction: {value(prop_out.phase_frac['Vap']):.4f}")
-
-    print(f"\nCompressor Performance:")
-    print(f"  Isentropic Efficiency: {value(m.fs.compressor.efficiency_isentropic[0]):.2%}")
-    print(f"  Work Required: {value(m.fs.compressor.work_mechanical[0]):.2f} W")
-    print(f"  Specific Work: {value(m.fs.compressor.work_mechanical[0])/value(m.fs.compressor.inlet.flow_mol[0]):.2f} J/mol")
-    print("="*60 + "\n")
-
-    m.fs.compressor.inlet.display()
+    return m

@@ -1,7 +1,7 @@
 [project]
-name = "task5"
+name = "heatpump"
 version = "0.1.0"
-description = "Code for the Task 5 work"
+description = "Water Management Heat Pump Repo"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
