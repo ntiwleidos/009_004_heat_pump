@@ -90,8 +90,22 @@ def test_heatpump_model():
 
     assert degrees_of_freedom(m) == 0, "Model should be square (0 DOF)"
 
-    m.fs.heatpump.hot_side_ex.refrigerant_inlet.enth_mol.fix(12000) # hot side
-    m.fs.heatpump.hot_side_ex.water_inlet.enth_mol.fix(10000) # cold side
+    from pyomo.network import Arc
+    import pyomo.environ as pyo
+
+    m.fs.heatpump.hot_side_ex.refrigerant_inlet.flow_mol.unfix()
+    m.fs.heatpump.hot_side_ex.refrigerant_inlet.pressure.unfix()
+    m.fs.heatpump.hot_side_ex.refrigerant_inlet.enth_mol.unfix()
+
+    # Create the arc to connect compressor outlet to heat exchanger refrigerant inlet
+    m.fs.heatpump.comp_to_hx = Arc(
+        source=m.fs.heatpump.compressor.outlet,
+        destination=m.fs.heatpump.hot_side_ex.refrigerant_inlet
+    )
+
+    # Expand the arcs (this creates the equality constraints)
+    pyo.TransformationFactory("network.expand_arcs").apply_to(m.fs.heatpump)
+
     m.fs.heatpump.hot_side_ex.water_inlet.flow_mol.fix(300.0)  # mol/s
 
     solver = get_solver()
