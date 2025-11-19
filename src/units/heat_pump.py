@@ -2,6 +2,7 @@
 Heat Pump Unit Model
 A custom unit model that contains a compressor for heat pump applications.
 """
+
 from pyomo.environ import (
     check_optimal_termination,
 )
@@ -36,7 +37,7 @@ class HeatPumpData(UnitModelBlockData):
 
     CONFIG = UnitModelBlockData.CONFIG()
     CONFIG.declare(
-        "property_package",
+        "property_package_refrig_cycle",
         ConfigValue(
             default=useDefault,
             domain=is_physical_parameter_block,
@@ -49,7 +50,7 @@ class HeatPumpData(UnitModelBlockData):
         ),
     )
     CONFIG.declare(
-        "property_package_args",
+        "property_package_refrig_cycle_args",
         ConfigBlock(
             implicit=True,
             description="Arguments to use for constructing property packages",
@@ -58,8 +59,8 @@ and used when constructing these,
 **default** - None.
 **Valid values:** {
 see property package for documentation.}""",
-            )
-        )
+        ),
+    )
 
     def build(self):
         """
@@ -119,19 +120,16 @@ see property package for documentation.}""",
 
         return res
 
-
     def _add_compressor(self):
         """Add the compressor unit model"""
 
         self.compressor = Compressor(
             dynamic=False,
-            property_package=self.config.property_package,
-            property_package_args=self.config.property_package_args,
+            property_package=self.config.property_package_refrig_cycle,
+            property_package_args=self.config.property_package_refrig_cycle_args,
             compressor=True,
             thermodynamic_assumption=ThermodynamicAssumption.isentropic,
         )
 
         add_object_reference(self, "compressor_inlet", self.compressor.inlet)
         add_object_reference(self, "compressor_outlet", self.compressor.outlet)
-
-

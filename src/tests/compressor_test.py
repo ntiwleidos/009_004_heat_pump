@@ -2,6 +2,7 @@
 Heat Pump Unit Model
 A custom unit model that contains a compressor for heat pump applications.
 """
+
 from idaes.core.solvers import get_solver
 from idaes.core.util.model_statistics import degrees_of_freedom
 import idaes.logger as idaeslog
@@ -14,6 +15,7 @@ from idaes.models.properties.helmholtz.helmholtz import (
     StateVars,
 )
 from pyomo.opt import TerminationCondition
+
 
 # Example usage test
 def test_heatpump_model():
@@ -33,7 +35,7 @@ def test_heatpump_model():
 
     # Create heat pump unit model
     m.fs.heatpump = HeatPump(
-        property_package=m.fs.properties,
+        property_package_refrig_cycle=m.fs.properties,
     )
 
     # Set inlet conditions - saturated vapor at ~5 bar
@@ -60,17 +62,33 @@ def test_heatpump_model():
     assert results.solver.termination_condition == TerminationCondition.optimal
 
     # Display results
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("HEAT PUMP RESULTS")
-    print("="*60)
-    print(f"Inlet Temperature: {m.fs.heatpump.compressor.control_volume.properties_in[0].temperature() - 273.15:.2f} °C")
-    print(f"Compressor_Inlet Pressure: {m.fs.heatpump.compressor_inlet.pressure[0]() / 1e5:.2f} bar")
-    print(f"Compressor_Inlet Enthalpy: {m.fs.heatpump.compressor_inlet.enth_mol[0]():.2f} J/mol")
-    print(f"\nOutlet Temperature: {m.fs.heatpump.compressor.control_volume.properties_out[0].temperature() - 273.15:.2f} °C")
-    print(f"Compressor_Outlet Pressure: {m.fs.heatpump.compressor_outlet.pressure[0]() / 1e5:.2f} bar")
-    print(f"Compressor_Outlet Enthalpy: {m.fs.heatpump.compressor_outlet.enth_mol[0]():.2f} J/mol")
-    print(f"\nWork Required: {m.fs.heatpump.compressor.work_mechanical[0]() / 1000:.2f} kW")
-    print(f"Isentropic Efficiency: {m.fs.heatpump.compressor.efficiency_isentropic[0]() * 100:.1f}%")
-    print("="*60)
+    print("=" * 60)
+    print(
+        f"Inlet Temperature: {m.fs.heatpump.compressor.control_volume.properties_in[0].temperature() - 273.15:.2f} °C"
+    )
+    print(
+        f"Compressor_Inlet Pressure: {m.fs.heatpump.compressor_inlet.pressure[0]() / 1e5:.2f} bar"
+    )
+    print(
+        f"Compressor_Inlet Enthalpy: {m.fs.heatpump.compressor_inlet.enth_mol[0]():.2f} J/mol"
+    )
+    print(
+        f"\nOutlet Temperature: {m.fs.heatpump.compressor.control_volume.properties_out[0].temperature() - 273.15:.2f} °C"
+    )
+    print(
+        f"Compressor_Outlet Pressure: {m.fs.heatpump.compressor_outlet.pressure[0]() / 1e5:.2f} bar"
+    )
+    print(
+        f"Compressor_Outlet Enthalpy: {m.fs.heatpump.compressor_outlet.enth_mol[0]():.2f} J/mol"
+    )
+    print(
+        f"\nWork Required: {m.fs.heatpump.compressor.work_mechanical[0]() / 1000:.2f} kW"
+    )
+    print(
+        f"Isentropic Efficiency: {m.fs.heatpump.compressor.efficiency_isentropic[0]() * 100:.1f}%"
+    )
+    print("=" * 60)
 
     return m
