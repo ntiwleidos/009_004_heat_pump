@@ -18,7 +18,7 @@ from pyomo.opt import TerminationCondition
 # Example usage test
 def test_heatpump_model():
     """
-    Test the HeatPump unit model with R32 refrigerant.
+    Test the HeatPump unit model
     """
 
     m = ConcreteModel()
@@ -37,7 +37,7 @@ def test_heatpump_model():
     )
 
     # Set inlet conditions - saturated vapor at ~5 bar
-    m.fs.heatpump.compressor_inlet.flow_mol.fix(1.0)  # mol/s
+    m.fs.heatpump.compressor_inlet.flow_mol.fix(100.0)  # mol/s
     m.fs.heatpump.compressor_inlet.pressure.fix(500000)  # 5 bar in Pa
     m.fs.heatpump.compressor_inlet.enth_mol.fix(12000)  # J/mol
 

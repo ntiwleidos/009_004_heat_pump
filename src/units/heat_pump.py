@@ -67,18 +67,7 @@ see property package for documentation.}""",
         """
         super().build()
 
-        # Add the compressor unit model
-        self.compressor = Compressor(
-            dynamic=False,
-            property_package=self.config.property_package,
-            property_package_args=self.config.property_package_args,
-            compressor=True,
-            thermodynamic_assumption=ThermodynamicAssumption.isentropic,
-        )
-
-        add_object_reference(self, "compressor_inlet", self.compressor.inlet)
-        add_object_reference(self, "compressor_outlet", self.compressor.outlet)
-
+        self._add_compressor()
 
     def initialize(
         self,
@@ -129,3 +118,20 @@ see property package for documentation.}""",
             raise InitializationError(f"Unit model {self.name} failed to initialize")
 
         return res
+
+
+    def _add_compressor(self):
+        """Add the compressor unit model"""
+
+        self.compressor = Compressor(
+            dynamic=False,
+            property_package=self.config.property_package,
+            property_package_args=self.config.property_package_args,
+            compressor=True,
+            thermodynamic_assumption=ThermodynamicAssumption.isentropic,
+        )
+
+        add_object_reference(self, "compressor_inlet", self.compressor.inlet)
+        add_object_reference(self, "compressor_outlet", self.compressor.outlet)
+
+
