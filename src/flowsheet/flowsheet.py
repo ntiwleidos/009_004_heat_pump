@@ -21,7 +21,7 @@ from idaes.models.unit_models.pressure_changer import (
     ThermodynamicAssumption,
     PressureChanger,
 )
-from pyomo.network import Arc
+from pyomo.network import Arc, SequentialDecomposition
 from pyomo.opt import TerminationCondition
 import pyomo.environ as pyo
 from idaes.core.util.initialization import propagate_state
@@ -94,6 +94,12 @@ def build_heatpump_flowsheet():
         destination=m.fs.evaporator.refrigerant_inlet
     )
 
+    # Close the loop - this creates the recycle
+    m.fs.evaporator_to_compressor = Arc(
+        source=m.fs.evaporator.refrigerant_outlet,
+        destination=m.fs.compressor.inlet
+    )
+
     return m
 
 
@@ -131,65 +137,59 @@ def set_inputs(m):
     m.fs.evaporator.area.fix(100.0)  # m^2
     m.fs.evaporator.overall_heat_transfer_coefficient[0].fix(100)  # W/m^2/K
 
-
 def initialize_flowsheet(m):
     """
-    Initialize the heat pump flowsheet
+    Initialize the heat pump flowsheet with sequential decomposition
     """
     print("\n" + "=" * 60)
-    print("INITIALIZING HEAT PUMP FLOWSHEET")
+    print("INITIALIZING HEAT PUMP FLOWSHEET WITH SEQUENTIAL DECOMPOSITION")
     print("=" * 60)
 
-    # Initialize compressor first
-    print("\nInitializing compressor...")
-    m.fs.compressor.initialize(outlvl=idaeslog.INFO_HIGH)
-    print("Compressor initialization complete")
-
-    # Propagate state from compressor to condenser
-    print("\nPropagating state to condenser...")
-    propagate_state(m.fs.comp_to_condenser)
-
-    # Initialize condenser
-    print("\nInitializing condenser...")
-    m.fs.condenser.initialize(outlvl=idaeslog.INFO_HIGH)
-    print("Condenser initialization complete")
-
-    # Propagate state from condenser to valve
-    print("\nPropagating state to valve...")
-    propagate_state(m.fs.condenser_to_valve)
-
-    # Initialize valve
-    print("\nInitializing valve...")
-    m.fs.valve.initialize(outlvl=idaeslog.INFO_HIGH)
-    print("Valve initialization complete")
-
-    # Propagate state from valve to evaporator
-    print("\nPropagating state to evaporator...")
-    propagate_state(m.fs.valve_to_evaporator)
-
-    # Initialize evaporator
-    print("\nInitializing evaporator...")
-    m.fs.evaporator.initialize(outlvl=idaeslog.INFO_HIGH)
-    print("Evaporator initialization complete")
-
-    # Expand arcs to create equality constraints
     print("\nExpanding arcs...")
     pyo.TransformationFactory("network.expand_arcs").apply_to(m.fs)
 
-    # Unfix intermediate stream variables (now connected via arcs)
-    m.fs.condenser.refrigerant_inlet.flow_mol.unfix()
-    m.fs.condenser.refrigerant_inlet.pressure.unfix()
-    m.fs.condenser.refrigerant_inlet.enth_mol.unfix()
+    # Set up sequential decomposition
+    seq = SequentialDecomposition()
+    seq.options.select_tear_method = "heuristic"
+    seq.options.tear_method = "Wegstein"
+    seq.options.iterLim = 10
 
-    m.fs.valve.inlet.flow_mol.unfix()
-    m.fs.valve.inlet.pressure.unfix()
-    m.fs.valve.inlet.enth_mol.unfix()
+    # Create graph and identify tear stream
+    print("\nCreating flowsheet graph and identifying tear streams...")
+    G = seq.create_graph(m.fs)
+    heuristic_tear_set = seq.tear_set_arcs(G, method="heuristic")
+    order = seq.calculation_order(G)
 
-    m.fs.evaporator.refrigerant_inlet.flow_mol.unfix()
-    m.fs.evaporator.refrigerant_inlet.pressure.unfix()
-    m.fs.evaporator.refrigerant_inlet.enth_mol.unfix()
+    print(f"Tear set: {[arc.name for arc in heuristic_tear_set]}")
+    for o in order:
+        print(o[0].name)
 
-    print(f"\nDegrees of Freedom: {degrees_of_freedom(m)}")
+    # Provide initial guesses for the tear stream (compressor inlet from current open-loop results)
+    # Using reasonable values for saturated vapor at ~5 bar
+    tear_guesses = {
+        "flow_mol": 100.0,
+        "enth_mol": 12000.0,
+        "pressure": 500000.0,
+    }
+
+    # Set initial guesses on the tear stream
+    print("\nSetting initial guesses for tear stream...")
+    for arc in heuristic_tear_set:
+        tear_stream = arc.source
+        tear_stream.flow_mol[0].value = tear_guesses["flow_mol"]
+        tear_stream.enth_mol[0].value = tear_guesses["enth_mol"]
+        tear_stream.pressure[0].value = tear_guesses["pressure"]
+        print(f"  {arc.name}: flow={tear_guesses['flow_mol']}, P={tear_guesses['pressure']/1e5:.1f} bar, H={tear_guesses['enth_mol']} J/mol")
+
+    # Run sequential decomposition initialization
+    print("\nRunning sequential decomposition...")
+    seq.run(m.fs, lambda u: u.initialize(outlvl=idaeslog.INFO_HIGH))
+
+    print("\nSequential decomposition complete!")
+    print(f"Degrees of Freedom: {degrees_of_freedom(m)}")
+
+    return seq
+
 
 
 def solve_flowsheet(m):
