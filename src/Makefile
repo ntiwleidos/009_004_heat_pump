@@ -21,3 +21,6 @@ check-format:  ## Run project format check
 
 fix-format:  ## Run formatting for the project
 	@uv run ruff format .
+
+run-flowsheet: ## Run the heat pump flowsheet 
+	@uv run python -m flowsheet.flowsheet

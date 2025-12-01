@@ -6,7 +6,7 @@ Complete heat pump model with compressor, condenser, expansion valve, and evapor
 from idaes.core.solvers import get_solver
 from idaes.core.util.model_statistics import degrees_of_freedom
 import idaes.logger as idaeslog
-from pyomo.environ import ConcreteModel, units as pyunits
+from pyomo.environ import ConcreteModel
 from idaes.core import FlowsheetBlock
 from idaes.models.properties.helmholtz.helmholtz import (
     HelmholtzParameterBlock,
@@ -24,7 +24,6 @@ from idaes.models.unit_models.pressure_changer import (
 from pyomo.network import Arc, SequentialDecomposition
 from pyomo.opt import TerminationCondition
 import pyomo.environ as pyo
-from idaes.core.util.initialization import propagate_state
 
 
 def build_heatpump_flowsheet():
@@ -108,7 +107,6 @@ def set_inputs(m):
     Set input conditions for the heat pump
     """
     # Set refrigerant inlet conditions - saturated vapor at ~5 bar
-    # DON'T FIX THESE - they will be determined by the recycle from evaporator
     m.fs.compressor.inlet.flow_mol[0].value = 100.0  # mol/s - initial guess only
     m.fs.compressor.inlet.pressure[0].value = 500000  # 5 bar in Pa - initial guess only
     m.fs.compressor.inlet.enth_mol[0].value = 12000  # J/mol - initial guess only
