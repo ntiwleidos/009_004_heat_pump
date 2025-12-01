@@ -108,9 +108,10 @@ def set_inputs(m):
     Set input conditions for the heat pump
     """
     # Set refrigerant inlet conditions - saturated vapor at ~5 bar
-    m.fs.compressor.inlet.flow_mol.fix(100.0)  # mol/s
-    m.fs.compressor.inlet.pressure.fix(500000)  # 5 bar in Pa
-    m.fs.compressor.inlet.enth_mol.fix(12000)  # J/mol
+    # DON'T FIX THESE - they will be determined by the recycle from evaporator
+    m.fs.compressor.inlet.flow_mol[0].value = 100.0  # mol/s - initial guess only
+    m.fs.compressor.inlet.pressure[0].value = 500000  # 5 bar in Pa - initial guess only
+    m.fs.compressor.inlet.enth_mol[0].value = 12000  # J/mol - initial guess only
 
     # Set compressor outlet pressure and efficiency
     m.fs.compressor.outlet.pressure.fix(2000000)  # 20 bar
@@ -137,6 +138,7 @@ def set_inputs(m):
     m.fs.evaporator.area.fix(100.0)  # m^2
     m.fs.evaporator.overall_heat_transfer_coefficient[0].fix(100)  # W/m^2/K
 
+
 def initialize_flowsheet(m):
     """
     Initialize the heat pump flowsheet with sequential decomposition
@@ -154,18 +156,22 @@ def initialize_flowsheet(m):
     seq.options.tear_method = "Wegstein"
     seq.options.iterLim = 10
 
-    # Create graph and identify tear stream
-    print("\nCreating flowsheet graph and identifying tear streams...")
+    # Create graph and manually specify tear stream
+    print("\nCreating flowsheet graph and setting tear stream...")
     G = seq.create_graph(m.fs)
-    heuristic_tear_set = seq.tear_set_arcs(G, method="heuristic")
+
+    # Manually specify the tear stream - evaporator to compressor (the recycle)
+    tear_set = [m.fs.evaporator_to_compressor]
+    seq.set_tear_set(tear_set)
+
     order = seq.calculation_order(G)
 
-    print(f"Tear set: {[arc.name for arc in heuristic_tear_set]}")
+    print(f"Tear set: {[arc.name for arc in tear_set]}")
+    print("\nCalculation order:")
     for o in order:
         print(o[0].name)
 
-    # Provide initial guesses for the tear stream (compressor inlet from current open-loop results)
-    # Using reasonable values for saturated vapor at ~5 bar
+    # Provide initial guesses for the tear stream
     tear_guesses = {
         "flow_mol": 100.0,
         "enth_mol": 12000.0,
@@ -174,7 +180,7 @@ def initialize_flowsheet(m):
 
     # Set initial guesses on the tear stream
     print("\nSetting initial guesses for tear stream...")
-    for arc in heuristic_tear_set:
+    for arc in tear_set:
         tear_stream = arc.source
         tear_stream.flow_mol[0].value = tear_guesses["flow_mol"]
         tear_stream.enth_mol[0].value = tear_guesses["enth_mol"]
@@ -189,8 +195,6 @@ def initialize_flowsheet(m):
     print(f"Degrees of Freedom: {degrees_of_freedom(m)}")
 
     return seq
-
-
 
 def solve_flowsheet(m):
     """
