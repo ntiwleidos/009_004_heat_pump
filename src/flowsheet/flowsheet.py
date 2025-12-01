@@ -79,24 +79,20 @@ def build_heatpump_flowsheet():
 
     # Create connection arcs
     m.fs.comp_to_condenser = Arc(
-        source=m.fs.compressor.outlet,
-        destination=m.fs.condenser.refrigerant_inlet
+        source=m.fs.compressor.outlet, destination=m.fs.condenser.refrigerant_inlet
     )
 
     m.fs.condenser_to_valve = Arc(
-        source=m.fs.condenser.refrigerant_outlet,
-        destination=m.fs.valve.inlet
+        source=m.fs.condenser.refrigerant_outlet, destination=m.fs.valve.inlet
     )
 
     m.fs.valve_to_evaporator = Arc(
-        source=m.fs.valve.outlet,
-        destination=m.fs.evaporator.refrigerant_inlet
+        source=m.fs.valve.outlet, destination=m.fs.evaporator.refrigerant_inlet
     )
 
     # Close the loop - this creates the recycle
     m.fs.evaporator_to_compressor = Arc(
-        source=m.fs.evaporator.refrigerant_outlet,
-        destination=m.fs.compressor.inlet
+        source=m.fs.evaporator.refrigerant_outlet, destination=m.fs.compressor.inlet
     )
 
     return m
@@ -144,7 +140,6 @@ def initialize_flowsheet(m):
     print("\n" + "=" * 60)
     print("INITIALIZING HEAT PUMP FLOWSHEET WITH SEQUENTIAL DECOMPOSITION")
     print("=" * 60)
-
     print("\nExpanding arcs...")
     pyo.TransformationFactory("network.expand_arcs").apply_to(m.fs)
 
@@ -154,14 +149,12 @@ def initialize_flowsheet(m):
     seq.options.tear_method = "Wegstein"
     seq.options.iterLim = 10
 
-    # Create graph and manually specify tear stream
     print("\nCreating flowsheet graph and setting tear stream...")
     G = seq.create_graph(m.fs)
 
     # Manually specify the tear stream - evaporator to compressor (the recycle)
     tear_set = [m.fs.evaporator_to_compressor]
     seq.set_tear_set(tear_set)
-
     order = seq.calculation_order(G)
 
     print(f"Tear set: {[arc.name for arc in tear_set]}")
@@ -172,7 +165,7 @@ def initialize_flowsheet(m):
     # Provide initial guesses for the tear stream
     tear_guesses = {
         "flow_mol": 100.0,
-        "enth_mol": 12000.0,
+        "enth_mol": 25000.0,
         "pressure": 500000.0,
     }
 
@@ -183,16 +176,36 @@ def initialize_flowsheet(m):
         tear_stream.flow_mol[0].value = tear_guesses["flow_mol"]
         tear_stream.enth_mol[0].value = tear_guesses["enth_mol"]
         tear_stream.pressure[0].value = tear_guesses["pressure"]
-        print(f"  {arc.name}: flow={tear_guesses['flow_mol']}, P={tear_guesses['pressure']/1e5:.1f} bar, H={tear_guesses['enth_mol']} J/mol")
+        print(
+            f"  {arc.name}: flow={tear_guesses['flow_mol']}, P={tear_guesses['pressure'] / 1e5:.1f} bar, H={tear_guesses['enth_mol']} J/mol"
+        )
 
     # Run sequential decomposition initialization
     print("\nRunning sequential decomposition...")
-    seq.run(m.fs, lambda u: u.initialize(outlvl=idaeslog.INFO_HIGH))
+    try:
+        seq.run(m.fs, lambda u: u.initialize(outlvl=idaeslog.DEBUG))
+        print("\nSequential decomposition complete!")
+    except Exception as e:
+        print(f"\n{'!' * 60}")
+        print("COMPRESSOR FAILED - INLET/OUTLET STATE:")
+        print(f"{'!' * 60}")
+        inlet = m.fs.compressor.control_volume.properties_in[0]
+        outlet = m.fs.compressor.control_volume.properties_out[0]
+        print(f"\nINLET:")
+        print(f"  Flow: {inlet.flow_mol.value:.2f} mol/s")
+        print(f"  P: {inlet.pressure.value / 1e5:.2f} bar")
+        print(f"  H: {inlet.enth_mol.value:.1f} J/mol")
+        print(f"  T: {pyo.value(inlet.temperature):.2f} K")
+        print(f"\nOUTLET (target):")
+        print(f"  Flow: {outlet.flow_mol.value:.2f} mol/s")
+        print(f"  P: {outlet.pressure.value / 1e5:.2f} bar")
+        print(f"  H: {outlet.enth_mol.value:.1f} J/mol")
+        print(f"  T: {pyo.value(outlet.temperature):.2f} K")
+        raise
 
-    print("\nSequential decomposition complete!")
-    print(f"Degrees of Freedom: {degrees_of_freedom(m)}")
-
+    print(f"\nDegrees of Freedom: {degrees_of_freedom(m)}")
     return seq
+
 
 def solve_flowsheet(m):
     """
@@ -227,7 +240,9 @@ def display_results(m):
     print(f"Inlet Pressure: {m.fs.compressor.inlet.pressure[0]() / 1e5:.2f} bar")
     print(f"Outlet Pressure: {m.fs.compressor.outlet.pressure[0]() / 1e5:.2f} bar")
     print(f"Work Required: {m.fs.compressor.work_mechanical[0]() / 1000:.2f} kW")
-    print(f"Isentropic Efficiency: {m.fs.compressor.efficiency_isentropic[0]() * 100:.1f}%")
+    print(
+        f"Isentropic Efficiency: {m.fs.compressor.efficiency_isentropic[0]() * 100:.1f}%"
+    )
 
     print("\n--- CONDENSER ---")
     print(f"Heat Transfer: {m.fs.condenser.heat_duty[0]() / 1000:.2f} kW")
@@ -240,8 +255,12 @@ def display_results(m):
     print(f"Heat Transfer: {m.fs.evaporator.heat_duty[0]() / 1000:.2f} kW")
 
     print("\n--- PERFORMANCE ---")
-    cop_heating = abs(m.fs.condenser.heat_duty[0]() / m.fs.compressor.work_mechanical[0]())
-    cop_cooling = abs(m.fs.evaporator.heat_duty[0]() / m.fs.compressor.work_mechanical[0]())
+    cop_heating = abs(
+        m.fs.condenser.heat_duty[0]() / m.fs.compressor.work_mechanical[0]()
+    )
+    cop_cooling = abs(
+        m.fs.evaporator.heat_duty[0]() / m.fs.compressor.work_mechanical[0]()
+    )
     print(f"COP (Heating): {cop_heating:.2f}")
     print(f"COP (Cooling): {cop_cooling:.2f}")
 
@@ -252,7 +271,10 @@ def display_results(m):
     print(f"Condenser Heat: {q_cond / 1000:.2f} kW")
     print(f"Evaporator Heat: {q_evap / 1000:.2f} kW")
     print(f"Compressor Work: {w_comp / 1000:.2f} kW")
-    print(f"Energy Balance (Q_cond - Q_evap - W_comp): {(q_cond - q_evap - w_comp) / 1000:.2f} kW")
+    print(
+        f"Energy Balance (Q_cond - Q_evap - W_comp): {(q_cond - q_evap - w_comp) / 1000:.2f} kW"
+    )
+
 
 def main():
     """
