@@ -68,19 +68,21 @@ def test_heatpump_model():
     m.fs.heatpump.compressor_outlet.pressure.fix(2000000)
     m.fs.heatpump.compressor.efficiency_isentropic.fix(0.80)
 
-    # Initialize compressor 
+    # Initialize compressor
     m.fs.heatpump.compressor.initialize(outlvl=idaeslog.INFO_HIGH)
 
     # Create arc
     from pyomo.network import Arc
     import pyomo.environ as pyo
+
     m.fs.heatpump.comp_to_hx = Arc(
         source=m.fs.heatpump.compressor.outlet,
-        destination=m.fs.heatpump.hot_side_ex.refrigerant_inlet
+        destination=m.fs.heatpump.hot_side_ex.refrigerant_inlet,
     )
 
     # NOW propagate state from initialized compressor
     from idaes.core.util.initialization import propagate_state
+
     propagate_state(m.fs.heatpump.comp_to_hx)
 
     # Set water side conditions
@@ -115,7 +117,7 @@ def test_heatpump_model():
 
     solver = get_solver()
     results = solver.solve(m, tee=True)
-    
+
     # Check convergence
     assert results.solver.termination_condition == TerminationCondition.optimal
 
@@ -145,15 +147,14 @@ def test_heatpump_model():
 
     print("\n--- HEAT EXCHANGER (CONDENSER) ---")
 
-    print(
-        f"Heat Transfer: {m.fs.heatpump.hot_side_ex.heat_duty[0]() / 1000:.2f} kW"
-    )
+    print(f"Heat Transfer: {m.fs.heatpump.hot_side_ex.heat_duty[0]() / 1000:.2f} kW")
     m.fs.heatpump.hot_side_ex.display()
 
-
     print("\n--- PERFORMANCE ---")
-    cop = abs(m.fs.heatpump.hot_side_ex.heat_duty[0]() / m.fs.heatpump.compressor.work_mechanical[0]())
+    cop = abs(
+        m.fs.heatpump.hot_side_ex.heat_duty[0]()
+        / m.fs.heatpump.compressor.work_mechanical[0]()
+    )
 
     print("=" * 60)
     return m
-

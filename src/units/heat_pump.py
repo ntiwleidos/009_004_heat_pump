@@ -30,6 +30,7 @@ from pyomo.environ import (
 )
 from pyomo.network import Arc
 
+
 @declare_process_block_class("HeatPump")
 class HeatPumpData(UnitModelBlockData):
     """
@@ -103,7 +104,7 @@ see property package for documentation.}""",
 
         self._add_compressor()
         self.hot_side_ex = self._add_heat_exchangers()
-#        self._add_connections()
+        #        self._add_connections()
         self._add_references()
 
     def initialize(
@@ -194,5 +195,5 @@ see property package for documentation.}""",
 
         self.comp_to_hx = Arc(
             source=self.compressor.outlet,
-            destination=self.hot_side_ex.refrigerant_inlet
+            destination=self.hot_side_ex.refrigerant_inlet,
         )
