@@ -1,6 +1,6 @@
 """
 Heat Pump Flowsheet - Single File Version
-Complete heat pump model with compressor and heat exchanger in one file.
+Complete heat pump model with compressor, condenser, expansion valve, and evaporator.
 """
 
 from idaes.core.solvers import get_solver
@@ -19,6 +19,7 @@ from idaes.models.unit_models.heat_exchanger import delta_temperature_amtd_callb
 from idaes.models.unit_models.pressure_changer import (
     Compressor,
     ThermodynamicAssumption,
+    PressureChanger,
 )
 from pyomo.network import Arc
 from pyomo.opt import TerminationCondition
@@ -28,7 +29,7 @@ from idaes.core.util.initialization import propagate_state
 
 def build_heatpump_flowsheet():
     """
-    Build a heat pump flowsheet with compressor and condenser
+    Build a heat pump flowsheet with compressor, condenser, expansion valve, and evaporator
     """
     m = ConcreteModel()
     m.fs = FlowsheetBlock(dynamic=False)
@@ -51,7 +52,7 @@ def build_heatpump_flowsheet():
         thermodynamic_assumption=ThermodynamicAssumption.isentropic,
     )
 
-    # Create heat exchanger (condenser)
+    # Create heat exchanger (condenser) - hot side
     m.fs.condenser = HeatExchanger(
         delta_temperature_callback=delta_temperature_amtd_callback,
         hot_side_name="refrigerant",
@@ -60,10 +61,37 @@ def build_heatpump_flowsheet():
         water={"property_package": m.fs.properties_water},
     )
 
-    # Create connection arc
+    # Create expansion valve
+    m.fs.valve = PressureChanger(
+        dynamic=False,
+        property_package=m.fs.properties_refrig,
+        compressor=False,
+        thermodynamic_assumption=ThermodynamicAssumption.adiabatic,
+    )
+
+    # Create evaporator - cold side
+    m.fs.evaporator = HeatExchanger(
+        delta_temperature_callback=delta_temperature_amtd_callback,
+        hot_side_name="water",
+        cold_side_name="refrigerant",
+        refrigerant={"property_package": m.fs.properties_refrig},
+        water={"property_package": m.fs.properties_water},
+    )
+
+    # Create connection arcs
     m.fs.comp_to_condenser = Arc(
         source=m.fs.compressor.outlet,
         destination=m.fs.condenser.refrigerant_inlet
+    )
+
+    m.fs.condenser_to_valve = Arc(
+        source=m.fs.condenser.refrigerant_outlet,
+        destination=m.fs.valve.inlet
+    )
+
+    m.fs.valve_to_evaporator = Arc(
+        source=m.fs.valve.outlet,
+        destination=m.fs.evaporator.refrigerant_inlet
     )
 
     return m
@@ -82,14 +110,26 @@ def set_inputs(m):
     m.fs.compressor.outlet.pressure.fix(2000000)  # 20 bar
     m.fs.compressor.efficiency_isentropic.fix(0.80)
 
-    # Set water side conditions
+    # Set condenser water side conditions
     m.fs.condenser.water_inlet.flow_mol.fix(300.0)  # mol/s
     m.fs.condenser.water_inlet.pressure.fix(101325)  # 1 atm
     m.fs.condenser.water_inlet.enth_mol.fix(8000)  # J/mol
 
-    # Set heat exchanger design parameters
+    # Set condenser design parameters
     m.fs.condenser.area.fix(100.0)  # m^2
     m.fs.condenser.overall_heat_transfer_coefficient[0].fix(100)  # W/m^2/K
+
+    # Set valve outlet pressure (to evaporator pressure)
+    m.fs.valve.outlet.pressure.fix(500000)  # 5 bar - same as compressor inlet
+
+    # Set evaporator water side conditions (cold water source)
+    m.fs.evaporator.water_inlet.flow_mol.fix(300.0)  # mol/s
+    m.fs.evaporator.water_inlet.pressure.fix(101325)  # 1 atm
+    m.fs.evaporator.water_inlet.enth_mol.fix(4000)  # J/mol - colder water
+
+    # Set evaporator design parameters (same size as condenser)
+    m.fs.evaporator.area.fix(100.0)  # m^2
+    m.fs.evaporator.overall_heat_transfer_coefficient[0].fix(100)  # W/m^2/K
 
 
 def initialize_flowsheet(m):
@@ -114,14 +154,40 @@ def initialize_flowsheet(m):
     m.fs.condenser.initialize(outlvl=idaeslog.INFO_HIGH)
     print("Condenser initialization complete")
 
+    # Propagate state from condenser to valve
+    print("\nPropagating state to valve...")
+    propagate_state(m.fs.condenser_to_valve)
+
+    # Initialize valve
+    print("\nInitializing valve...")
+    m.fs.valve.initialize(outlvl=idaeslog.INFO_HIGH)
+    print("Valve initialization complete")
+
+    # Propagate state from valve to evaporator
+    print("\nPropagating state to evaporator...")
+    propagate_state(m.fs.valve_to_evaporator)
+
+    # Initialize evaporator
+    print("\nInitializing evaporator...")
+    m.fs.evaporator.initialize(outlvl=idaeslog.INFO_HIGH)
+    print("Evaporator initialization complete")
+
     # Expand arcs to create equality constraints
     print("\nExpanding arcs...")
     pyo.TransformationFactory("network.expand_arcs").apply_to(m.fs)
 
-    # Unfix condenser refrigerant inlet (now connected via arc)
+    # Unfix intermediate stream variables (now connected via arcs)
     m.fs.condenser.refrigerant_inlet.flow_mol.unfix()
     m.fs.condenser.refrigerant_inlet.pressure.unfix()
     m.fs.condenser.refrigerant_inlet.enth_mol.unfix()
+
+    m.fs.valve.inlet.flow_mol.unfix()
+    m.fs.valve.inlet.pressure.unfix()
+    m.fs.valve.inlet.enth_mol.unfix()
+
+    m.fs.evaporator.refrigerant_inlet.flow_mol.unfix()
+    m.fs.evaporator.refrigerant_inlet.pressure.unfix()
+    m.fs.evaporator.refrigerant_inlet.enth_mol.unfix()
 
     print(f"\nDegrees of Freedom: {degrees_of_freedom(m)}")
 
@@ -156,22 +222,35 @@ def display_results(m):
     print("=" * 60)
 
     print("\n--- COMPRESSOR ---")
-    print(f"Inlet Temperature: {m.fs.compressor.control_volume.properties_in[0].temperature() - 273.15:.2f} °C")
     print(f"Inlet Pressure: {m.fs.compressor.inlet.pressure[0]() / 1e5:.2f} bar")
-    print(f"Outlet Temperature: {m.fs.compressor.control_volume.properties_out[0].temperature() - 273.15:.2f} °C")
     print(f"Outlet Pressure: {m.fs.compressor.outlet.pressure[0]() / 1e5:.2f} bar")
     print(f"Work Required: {m.fs.compressor.work_mechanical[0]() / 1000:.2f} kW")
     print(f"Isentropic Efficiency: {m.fs.compressor.efficiency_isentropic[0]() * 100:.1f}%")
 
     print("\n--- CONDENSER ---")
     print(f"Heat Transfer: {m.fs.condenser.heat_duty[0]() / 1000:.2f} kW")
-    
+
+    print("\n--- EXPANSION VALVE ---")
+    print(f"Inlet Pressure: {m.fs.valve.inlet.pressure[0]() / 1e5:.2f} bar")
+    print(f"Outlet Pressure: {m.fs.valve.outlet.pressure[0]() / 1e5:.2f} bar")
+
+    print("\n--- EVAPORATOR ---")
+    print(f"Heat Transfer: {m.fs.evaporator.heat_duty[0]() / 1000:.2f} kW")
+
     print("\n--- PERFORMANCE ---")
-    cop = abs(m.fs.condenser.heat_duty[0]() / m.fs.compressor.work_mechanical[0]())
-    print(f"Coefficient of Performance (COP): {cop:.2f}")
+    cop_heating = abs(m.fs.condenser.heat_duty[0]() / m.fs.compressor.work_mechanical[0]())
+    cop_cooling = abs(m.fs.evaporator.heat_duty[0]() / m.fs.compressor.work_mechanical[0]())
+    print(f"COP (Heating): {cop_heating:.2f}")
+    print(f"COP (Cooling): {cop_cooling:.2f}")
 
-    print("\n" + "=" * 60)
-
+    print("\n--- ENERGY BALANCE CHECK ---")
+    q_cond = m.fs.condenser.heat_duty[0]()
+    q_evap = m.fs.evaporator.heat_duty[0]()
+    w_comp = m.fs.compressor.work_mechanical[0]()
+    print(f"Condenser Heat: {q_cond / 1000:.2f} kW")
+    print(f"Evaporator Heat: {q_evap / 1000:.2f} kW")
+    print(f"Compressor Work: {w_comp / 1000:.2f} kW")
+    print(f"Energy Balance (Q_cond - Q_evap - W_comp): {(q_cond - q_evap - w_comp) / 1000:.2f} kW")
 
 def main():
     """
