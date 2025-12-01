@@ -109,13 +109,16 @@ def set_inputs(m):
     """
     # Set refrigerant inlet conditions - saturated vapor at ~5 bar
     # DON'T FIX THESE - they will be determined by the recycle from evaporator
-    m.fs.compressor.inlet.flow_mol[0].value = 100.0  # mol/s - initial guess only
-    m.fs.compressor.inlet.pressure[0].value = 500000  # 5 bar in Pa - initial guess only
-    m.fs.compressor.inlet.enth_mol[0].value = 12000  # J/mol - initial guess only
+    m.fs.compressor.inlet.pressure.fix(500000)  # 5 bar in Pa - initial guess only
+    m.fs.compressor.inlet.enth_mol.fix(12000)  # J/mol - initial guess only
 
-    # Set compressor outlet pressure and efficiency
+    # Don't fix flow - let it be determined by heat balance
+    m.fs.compressor.inlet.flow_mol[0].value = 100.0  # Initial guess
+
+    # Specify both pressures (defines the cycle)
     m.fs.compressor.outlet.pressure.fix(2000000)  # 20 bar
     m.fs.compressor.efficiency_isentropic.fix(0.80)
+    m.fs.valve.outlet.pressure.fix(500000)  # 5 bar
 
     # Set condenser water side conditions
     m.fs.condenser.water_inlet.flow_mol.fix(300.0)  # mol/s
@@ -138,84 +141,111 @@ def set_inputs(m):
     m.fs.evaporator.area.fix(100.0)  # m^2
     m.fs.evaporator.overall_heat_transfer_coefficient[0].fix(100)  # W/m^2/K
 
-
 def initialize_flowsheet(m):
     """
-    Initialize the heat pump flowsheet with sequential decomposition
+    Initialize the heat pump flowsheet - improved version
     """
     print("\n" + "=" * 60)
-    print("INITIALIZING HEAT PUMP FLOWSHEET WITH SEQUENTIAL DECOMPOSITION")
+    print("INITIALIZING HEAT PUMP FLOWSHEET")
     print("=" * 60)
 
-    print("\nExpanding arcs...")
+    from idaes.core.util.model_statistics import degrees_of_freedom
+
+    # DON'T expand arcs yet - we'll do this after initialization
+
+    # Initialize each unit independently first
+    print("\nStep 1: Initialize compressor (open loop)...")
+    m.fs.compressor.inlet.flow_mol.fix(100.0)
+    m.fs.compressor.inlet.pressure.fix(500000)
+    m.fs.compressor.inlet.enth_mol.fix(12000)
+    m.fs.compressor.initialize(outlvl=idaeslog.INFO)
+    print(f"  DOF after compressor init: {degrees_of_freedom(m.fs.compressor)}")
+
+    print("\nStep 2: Initialize condenser...")
+    m.fs.condenser.refrigerant_inlet.flow_mol.fix(m.fs.compressor.outlet.flow_mol[0].value)
+    m.fs.condenser.refrigerant_inlet.pressure.fix(m.fs.compressor.outlet.pressure[0].value)
+    m.fs.condenser.refrigerant_inlet.enth_mol.fix(m.fs.compressor.outlet.enth_mol[0].value)
+    m.fs.condenser.initialize(outlvl=idaeslog.INFO)
+    m.fs.condenser.refrigerant_inlet.flow_mol.unfix()
+    m.fs.condenser.refrigerant_inlet.pressure.unfix()
+    m.fs.condenser.refrigerant_inlet.enth_mol.unfix()
+    print(f"  DOF after condenser init: {degrees_of_freedom(m.fs.condenser)}")
+
+    print("\nStep 3: Initialize valve...")
+    m.fs.valve.inlet.flow_mol.fix(m.fs.condenser.refrigerant_outlet.flow_mol[0].value)
+    m.fs.valve.inlet.pressure.fix(m.fs.condenser.refrigerant_outlet.pressure[0].value)
+    m.fs.valve.inlet.enth_mol.fix(m.fs.condenser.refrigerant_outlet.enth_mol[0].value)
+    m.fs.valve.initialize(outlvl=idaeslog.INFO)
+    m.fs.valve.inlet.flow_mol.unfix()
+    m.fs.valve.inlet.pressure.unfix()
+    m.fs.valve.inlet.enth_mol.unfix()
+    print(f"  DOF after valve init: {degrees_of_freedom(m.fs.valve)}")
+
+    print("\nStep 4: Initialize evaporator...")
+    m.fs.evaporator.refrigerant_inlet.flow_mol.fix(m.fs.valve.outlet.flow_mol[0].value)
+    m.fs.evaporator.refrigerant_inlet.pressure.fix(m.fs.valve.outlet.pressure[0].value)
+    m.fs.evaporator.refrigerant_inlet.enth_mol.fix(m.fs.valve.outlet.enth_mol[0].value)
+    m.fs.evaporator.initialize(outlvl=idaeslog.INFO)
+    m.fs.evaporator.refrigerant_inlet.flow_mol.unfix()
+    m.fs.evaporator.refrigerant_inlet.pressure.unfix()
+    m.fs.evaporator.refrigerant_inlet.enth_mol.unfix()
+    print(f"  DOF after evaporator init: {degrees_of_freedom(m.fs.evaporator)}")
+
+    # Now expand arcs to create the connections
+    print("\nStep 5: Expanding arcs to connect units...")
     pyo.TransformationFactory("network.expand_arcs").apply_to(m.fs)
 
-    # Set up sequential decomposition
-    seq = SequentialDecomposition()
-    seq.options.select_tear_method = "heuristic"
-    seq.options.tear_method = "Wegstein"
-    seq.options.iterLim = 10
+    # Unfix compressor inlet to close the recycle
+    print("\nStep 6: Closing recycle loop...")
+    m.fs.compressor.inlet.flow_mol.unfix()
+    m.fs.compressor.inlet.pressure.unfix()
+    m.fs.compressor.inlet.enth_mol.unfix()
 
-    # Create graph and manually specify tear stream
-    print("\nCreating flowsheet graph and setting tear stream...")
-    G = seq.create_graph(m.fs)
+    print(f"\nTotal DOF after closing recycle: {degrees_of_freedom(m)}")
 
-    # Manually specify the tear stream - evaporator to compressor (the recycle)
-    tear_set = [m.fs.evaporator_to_compressor]
-    seq.set_tear_set(tear_set)
+    # Check if evaporator outlet matches compressor inlet (should be connected by arc)
+    print("\nChecking recycle connection:")
+    print(f"  Evaporator outlet flow: {m.fs.evaporator.refrigerant_outlet.flow_mol[0].value:.4f}")
+    print(f"  Compressor inlet flow: {m.fs.compressor.inlet.flow_mol[0].value:.4f}")
 
-    order = seq.calculation_order(G)
+    return None
 
-    print(f"Tear set: {[arc.name for arc in tear_set]}")
-    print("\nCalculation order:")
-    for o in order:
-        print(o[0].name)
-
-    # Provide initial guesses for the tear stream
-    tear_guesses = {
-        "flow_mol": 100.0,
-        "enth_mol": 12000.0,
-        "pressure": 500000.0,
-    }
-
-    # Set initial guesses on the tear stream
-    print("\nSetting initial guesses for tear stream...")
-    for arc in tear_set:
-        tear_stream = arc.source
-        tear_stream.flow_mol[0].value = tear_guesses["flow_mol"]
-        tear_stream.enth_mol[0].value = tear_guesses["enth_mol"]
-        tear_stream.pressure[0].value = tear_guesses["pressure"]
-        print(f"  {arc.name}: flow={tear_guesses['flow_mol']}, P={tear_guesses['pressure']/1e5:.1f} bar, H={tear_guesses['enth_mol']} J/mol")
-
-    # Run sequential decomposition initialization
-    print("\nRunning sequential decomposition...")
-    seq.run(m.fs, lambda u: u.initialize(outlvl=idaeslog.INFO_HIGH))
-
-    print("\nSequential decomposition complete!")
-    print(f"Degrees of Freedom: {degrees_of_freedom(m)}")
-
-    return seq
 
 def solve_flowsheet(m):
     """
-    Solve the heat pump flowsheet
+    Solve the heat pump flowsheet with robust strategy
     """
     print("\n" + "=" * 60)
     print("SOLVING FLOWSHEET")
     print("=" * 60)
 
+    from idaes.core.util.model_statistics import degrees_of_freedom
+
+    print(f"Degrees of Freedom: {degrees_of_freedom(m)}")
+
     solver = get_solver()
+
+    print("\nSolving...")
     results = solver.solve(m, tee=True)
 
-    # Check convergence
     if results.solver.termination_condition != TerminationCondition.optimal:
-        print("\nWARNING: Solver did not converge to optimal solution")
+        print("\n" + "!" * 60)
+        print("WARNING: Solver did not converge to optimal solution")
         print(f"Termination condition: {results.solver.termination_condition}")
+        print("!" * 60)
+
+        # Run diagnostics
+        from idaes.core.util import DiagnosticsToolbox
+        dt = DiagnosticsToolbox(m)
+        dt.report_structural_issues()
+        dt.display_constraints_with_large_residuals()
+
     else:
-        print("\nSolver converged successfully!")
+        print("\n" + "=" * 60)
+        print("Solver converged successfully!")
+        print("=" * 60)
 
     return results
-
 
 def display_results(m):
     """
@@ -269,8 +299,19 @@ def main():
     # Initialize
     initialize_flowsheet(m)
 
+    from idaes.core.util.model_statistics import degrees_of_freedom
+    from idaes.core.util import DiagnosticsToolbox
+
+    print(f"\nDegrees of Freedom: {degrees_of_freedom(m)}")
+
     # Solve
     results = solve_flowsheet(m)
+
+
+    # Check for structural issues
+    dt = DiagnosticsToolbox(m)
+    dt.report_numerical_issues()
+    dt.display_constraints_with_large_residuals()
 
     # Display results
     if results.solver.termination_condition == TerminationCondition.optimal:
