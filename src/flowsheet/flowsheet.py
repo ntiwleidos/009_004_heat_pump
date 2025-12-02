@@ -1,8 +1,3 @@
-"""
-Heat Pump Flowsheet - Single File Version
-Complete heat pump model with compressor, condenser, expansion valve, and evaporator.
-"""
-
 from idaes.core.solvers import get_solver
 from idaes.core.util.model_statistics import degrees_of_freedom
 import idaes.logger as idaeslog
